@@ -370,3 +370,4 @@ gcloud compute disks list
 gcloud container clusters list
 ```
 
+Despliegue de la práctica: Bernardo Ordás, Enrique Rodríguez y Javier Viseras.
