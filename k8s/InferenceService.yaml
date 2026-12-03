@@ -1,18 +1,26 @@
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
-  name: huggingface-gemma2
+  name: umbral-qwen3
   namespace: kserve-test
+  annotations:
+    # Margen para crear el nodo, descargar la imagen y cargar el modelo en CPU
+    serving.knative.dev/progress-deadline: "1800s"
 spec:
   predictor:
+    minReplicas: 1
+    maxReplicas: 1
     model:
       modelFormat:
         name: huggingface
+      # Imagen v0.15.2: trae transformers >= 4.51, necesario para Qwen3
+      runtimeVersion: v0.15.2
       args:
-        - --model_name=gemma2
-        - --model_id=google/gemma-1.1-2b-it
+        - --model_name=umbral
+        - --model_id=berordas/umbral-qwen3-1.7b-agent-sft-merged
         - --backend=huggingface
-        - --dtype=bfloat16
+        - --dtype=float32
+        - --max_model_len=4096
       env:
         - name: HF_HOME
           value: /tmp/hf_cache
@@ -31,3 +39,17 @@ spec:
           cpu: "3"
           memory: "16Gi"
           ephemeral-storage: "8Gi"
+      readinessProbe:
+        httpGet:
+          path: /v2/health/ready
+        initialDelaySeconds: 60
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 90
+      livenessProbe:
+        httpGet:
+          path: /v2/health/live
+        initialDelaySeconds: 900
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
