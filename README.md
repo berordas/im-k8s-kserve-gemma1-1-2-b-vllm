@@ -4,6 +4,8 @@ Despliegue de nuestro propio modelo fine-tuneado como `InferenceService` de KSer
 (`kserve-huggingfaceserver`, `--backend=huggingface`) en un clúster GKE Autopilot sin GPU,
 automatizado con GitHub Actions.
 
+**Equipo:** Bernardo Ordás Cernadas, Javier Viseras Comín, Victoria Guillén de la Torre y Gloria Vidal-Quadras Fuertes
+
 ## 1. Modelo
 
 - **Modelo desplegado:** [berordas/umbral-qwen3-1.7b-agent-sft-merged](https://huggingface.co/berordas/umbral-qwen3-1.7b-agent-sft-merged) (pesos fusionados + tokenizador, 3,46 GB en `bfloat16`).
