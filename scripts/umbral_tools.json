@@ -1,0 +1,974 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "lookup_property",
+      "description": "Look up a property in the Spanish cadastre: use, built area, year built, municipality.\n\nOnly call it when the user gives an address or a cadastral reference; never make one\nup. A building with several units returns the list of dwellings unless floor and door\nidentify one. Use this to check the m2 of a\nlisting or to find the municipality and region of an address. It does not return the\ncadastral value or the reference value (they are not public).",
+      "parameters": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only the street, number and municipality the user gave (no floor, door or staircase: those go in floor and door)."
+          },
+          "cadastral_ref": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 14,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Cadastral reference, 14 characters (building) or 20 (unit)."
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "maxLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Floor of the dwelling, e.g. \"2\", \"BJ\" for ground floor."
+          },
+          "door": {
+            "anyOf": [
+              {
+                "maxLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Door of the dwelling, e.g. \"B\" or \"IZ\"."
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_market_rates",
+      "description": "Latest 12-month Euribor (mortgage reference) and IRAV (cap on yearly rent updates).\n\nUse this when a calculation needs the current mortgage rate or when the user asks how\nmuch a rent can rise this year.",
+      "parameters": {
+        "properties": {},
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_rent_reference",
+      "description": "Rent reference of a Spanish municipality: stressed-zone status and actual rents paid.\n\nSays whether the municipality is a declared stressed residential zone today, and if so\nwhether its declaration lowers the large-holder threshold to 5 dwellings and whether the\nindex cap also applies to dwellings with no previous contract (the arguments\nzone_lowers_threshold and declaration_caps_unrented of other tools). Also returns the\nrents tenants actually pay for flats there (SERPAVI, from tax returns): useful as the\nmarket rent, usually below the asking prices of listings.",
+      "parameters": {
+        "properties": {
+          "municipality": {
+            "description": "Municipality name, e.g. \"Barcelona\", or its 5-digit INE code.",
+            "maxLength": 100,
+            "minLength": 2,
+            "type": "string"
+          },
+          "province": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Province, only needed if several municipalities share the name."
+          }
+        },
+        "required": [
+          "municipality"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "max_offer_price",
+      "description": "Highest price to offer for a second-hand dwelling so that it reaches a target net yield.\n\nSolves net income / (price + ITP + fixed costs) = target. Use this for \"¿cuánto puedo\nofrecer?\", \"precio máximo\" or \"what price gives me a 5 % yield\".",
+      "parameters": {
+        "properties": {
+          "target_net_yield_pct": {
+            "description": "Target net yield in percent (5 means 5 %).",
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          "monthly_rent": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Expected rent per MONTH in euros (e.g. 900). A yearly figure is not a rent."
+          },
+          "annual_net_income": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Net income per YEAR after costs, only when the user gives it instead of the rent (e.g. \"generaría 19.770 € netos al año\"); then leave out monthly_rent and the costs. Never work it out yourself."
+          },
+          "itp_rate_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The ITP (\"impuesto de transmisiones\") rate in percent when the user gives it (8 means 8 %). Then region is not needed."
+          },
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the dwelling is, only if the user names a place and gives no ITP rate: the city as written or the autonomous community. The tool finds its ITP rate. Never guess a place."
+          },
+          "vacant_months": {
+            "default": 0.0,
+            "description": "Months per year the dwelling is EMPTY, without a tenant (not the months it is rented).",
+            "maximum": 12,
+            "minimum": 0,
+            "type": "number"
+          },
+          "ibi": {
+            "default": 0.0,
+            "description": "Annual property tax (IBI) in euros.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "community_monthly": {
+            "default": 0.0,
+            "description": "Monthly homeowners' community fee in euros.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "insurance": {
+            "default": 0.0,
+            "description": "Annual insurance premium in euros.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "maintenance_pct": {
+            "default": 0.0,
+            "description": "Maintenance reserve as a percent of collected rent.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "management_pct": {
+            "default": 0.0,
+            "description": "Property manager fee as a percent of collected rent.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "fixed_costs": {
+            "default": 0.0,
+            "description": "Costs that do not depend on the price (notary, agency, renovation).",
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "target_net_yield_pct"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "save_to_portfolio",
+      "description": "Save a dwelling the user owns or has bought to their portfolio (writes to a database).\n\nOnly call it when the user asks to save, add or register a property. Saving the same\ncadastral reference twice does not duplicate it.",
+      "parameters": {
+        "properties": {
+          "label": {
+            "description": "Short name for the dwelling, usually its address.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "municipality": {
+            "description": "Municipality where it is, e.g. \"Barcelona\".",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "stressed_zone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only if the user says whether it is in a stressed zone; otherwise leave it out and the tool looks the municipality up."
+          },
+          "purchase_price": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Purchase price in euros, if known."
+          },
+          "monthly_rent": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current monthly rent in euros, if rented."
+          },
+          "area_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built residential area in square metres, only if the user gives it."
+          },
+          "cadastral_ref": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 14,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Cadastral reference exactly as the user writes it (14 or 20 characters); leave it out if the user gives none, never make one up."
+          }
+        },
+        "required": [
+          "label",
+          "municipality"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_portfolio",
+      "description": "List the user's saved dwellings and say whether they are a large holder (\"gran tenedor\").\n\nA large holder has more than 10 dwellings or more than 1,500 m2 of residential area; in\na stressed zone whose declaration lowers the threshold, 5 or more dwellings in that zone.\nCall it before legal_rent_cap when you need to know if the landlord is a large holder.",
+      "parameters": {
+        "properties": {
+          "municipality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Municipality of the stressed zone to count dwellings in, if relevant."
+          },
+          "zone_lowers_threshold": {
+            "default": false,
+            "description": "True if that zone's declaration lowers the threshold to 5.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "record_property",
+      "description": "Save the facts the user gave about a property in the case file (creates it if new).\n\nCall this first with every number the user wrote about the property, copied as written.\nLeave out what the user did not say: never guess. Other tools then only need its id.",
+      "parameters": {
+        "properties": {
+          "property_id": {
+            "description": "Short id for the property, e.g. \"P1\" or the user's own label.",
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          },
+          "municipality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Municipality where it is, e.g. \"Valencia\"."
+          },
+          "price": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Purchase price in euros."
+          },
+          "monthly_rent": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rent per MONTH in euros the user expects or asks."
+          },
+          "area_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built area in square metres."
+          },
+          "reference_value": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only the \"valor de referencia\" of the Catastro, in euros (the ITP base). Not the \"valor catastral\"."
+          },
+          "cadastral_value": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The \"valor catastral\" from the IBI receipt, in euros (for the IRPF)."
+          },
+          "land_share_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Share of the cadastral value that is land, in percent."
+          },
+          "new_build": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "True for a new build bought from the developer."
+          },
+          "previous_rent": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Monthly rent of the previous contract, if it was rented before."
+          },
+          "stressed_zone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only if the user says whether it is in a stressed zone."
+          },
+          "contract_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Date the rental contract is or was signed, YYYY-MM-DD."
+          },
+          "ibi": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Annual property tax (IBI) in euros."
+          },
+          "community_monthly": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Monthly homeowners' community fee in euros."
+          },
+          "insurance": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Annual insurance premium in euros."
+          },
+          "renovation": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Renovation budget in euros."
+          },
+          "tenant_age": {
+            "anyOf": [
+              {
+                "maximum": 120,
+                "minimum": 18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Age of the tenant, if known."
+          }
+        },
+        "required": [
+          "property_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "record_investor",
+      "description": "Save what the user said about themselves as an investor in the case file.\n\nLeave out what the user did not say: never pass 0, false or a guess for an unknown. The\nnumber of dwellings they already own decides\nwhether they are a large holder (\"gran tenedor\"), which changes the legal rent and the IRPF.",
+      "parameters": {
+        "properties": {
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Autonomous community where they buy, if they say it."
+          },
+          "properties_owned": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dwellings they already own (not counting the one they analyse)."
+          },
+          "properties_owned_stressed": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Of those, how many are in a stressed zone."
+          },
+          "financing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "True if they buy with a mortgage."
+          },
+          "down_payment_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Down payment in percent of the price (20 means 20 %)."
+          },
+          "interest_rate_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Mortgage interest rate in percent."
+          },
+          "loan_years": {
+            "anyOf": [
+              {
+                "maximum": 40,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Mortgage term in years."
+          },
+          "marginal_tax_rate_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Their marginal IRPF rate in percent."
+          },
+          "target_net_yield_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Net yield they want, in percent (4.5 means 4.5 %)."
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "analyze_property",
+      "description": "Full analysis of a property with the rule engine: purchase taxes, legal rent, net\nyield, mortgage cash-on-cash, IRPF and the yield after tax. Lists what is missing.",
+      "parameters": {
+        "properties": {
+          "property_id": {
+            "description": "Id of a property already in the case file (see record_property).",
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "property_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_levers",
+      "description": "Legal levers (\"trucos\") that could improve this investment, from the playbook.\n\nReturns the levers whose conditions this property meets, those that need a fact we do not\nknow, and the illegal tricks to warn the user about. It does not compute their value:\ncall what_if with the ids.",
+      "parameters": {
+        "properties": {
+          "property_id": {
+            "description": "Id of a property already in the case file.",
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "property_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "what_if",
+      "description": "Recompute a property with levers applied, or with a fact changed, and compare.\n\nUse lever_ids from find_levers to see what each lever is worth (and all of them\ntogether). Use overrides to branch on a doubtful fact, e.g. {\"reference_value\": 150000}\nor {\"contract_date\": \"2026-11-30\"}: answer with both scenarios and ask the user.",
+      "parameters": {
+        "properties": {
+          "property_id": {
+            "description": "Id of a property already in the case file.",
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          },
+          "lever_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Ids of levers returned by find_levers."
+          },
+          "overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Facts to change, as {\"field\": value}, e.g. {\"monthly_rent\": 900}."
+          }
+        },
+        "required": [
+          "property_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "screen_properties",
+      "description": "Screen every property in the case file with the rule engine, in one call.\n\nUse it when the user gives several properties (e.g. a CSV) and a criterion. It runs the\nsame analysis as analyze_property on each one and returns: passed (sorted by yield, best\nfirst), rejected (each with its reason and the failing figure) and near_miss (ids of the\nrejected ones that miss the yield by near_miss_pct points or less: try find_levers on\nthem). Record the properties first with record_property.",
+      "parameters": {
+        "properties": {
+          "min_net_yield_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Net yield the property must exceed, in percent (4.5 means more than 4.5 %). If omitted, the investor's target_net_yield_pct is used."
+          },
+          "max_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Maximum purchase price in euros."
+          },
+          "min_cash_on_cash_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": -100,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Minimum mortgage cash-on-cash in percent (needs financing)."
+          },
+          "require_legal_rent": {
+            "default": true,
+            "description": "True (default) computes with the rent the law allows, i.e. the asking rent capped at the legal maximum. False uses the asking rent.",
+            "type": "boolean"
+          },
+          "near_miss_pct": {
+            "default": 0.5,
+            "description": "Yield points below the minimum that still count as a near miss.",
+            "maximum": 10,
+            "minimum": 0,
+            "type": "number"
+          },
+          "after_tax": {
+            "default": false,
+            "description": "True compares the yield after IRPF instead of the net yield before tax (use it when the user says \"después de impuestos\").",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "write_investment_report",
+      "description": "Write the investment report for these properties to a Markdown file (needs confirmation).\n\nThe report takes every number from the case file: a property not analysed yet is analysed\nhere with the engine, and what_if adds the levers. Never pass figures here. It returns the file\npath, not the text.",
+      "parameters": {
+        "properties": {
+          "property_ids": {
+            "description": "Ids of properties already in the case file, e.g. [\"P1\", \"P2\"]. An empty list means all the properties of the case.",
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional title in words, without figures."
+          }
+        },
+        "required": [
+          "property_ids"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_knowledge_base",
+      "description": "Search Spanish housing and tax law (BOE laws, AEAT manual, SERPAVI, stressed zones).\n\nUse it to justify a rule or a lever with the text of the law, or to answer a legal\nquestion. Cite the passages you use with their key, e.g. [K2]. It does not compute\nfigures: use the calculation tools for numbers.",
+      "parameters": {
+        "properties": {
+          "query": {
+            "description": "What to look for, as a question in Spanish.",
+            "maxLength": 300,
+            "minLength": 3,
+            "type": "string"
+          },
+          "on_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only for a contract signed in the past: the date (YYYY-MM-DD) whose law applies. Leave it out for today's law."
+          },
+          "top_k": {
+            "default": 3,
+            "description": "How many passages to return.",
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "final_answer",
+      "description": "Return the final answer to the user and stop the loop.\n\nWrite it in Spanish, with the figures exactly as the tools returned them, the levers, the\nassumptions and the open questions. It is checked before it reaches the user.",
+      "parameters": {
+        "properties": {
+          "answer": {
+            "description": "The complete answer to the task.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "type": "object"
+      }
+    }
+  }
+]
