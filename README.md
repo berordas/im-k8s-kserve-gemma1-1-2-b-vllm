@@ -1,373 +1,128 @@
-# Author
+# Umbral (Qwen3-1.7B fine-tuneado) en KServe sobre GKE, solo CPU
 
-- **Name:** Juan Vicente Herrera Ruiz de Alejo
-- **GitHub:** [@juanviz](https://github.com/juanviz)
-- **Role:** Author and Maintainer
-- **Affiliation:** ICAI - Universidad Pontificia Comillas
+Despliegue de nuestro propio modelo fine-tuneado como `InferenceService` de KServe
+(`kserve-huggingfaceserver`, `--backend=huggingface`) en un clúster GKE Autopilot sin GPU,
+automatizado con GitHub Actions.
 
-# License
+## 1. Modelo
 
-This project is licensed under the MIT License. See the [MIT License](https://opensource.org/licenses/MIT).
+- **Modelo desplegado:** [berordas/umbral-qwen3-1.7b-agent-sft-merged](https://huggingface.co/berordas/umbral-qwen3-1.7b-agent-sft-merged) (pesos fusionados + tokenizador, 3,46 GB en `bfloat16`).
+- **Adaptador de origen:** [berordas/umbral-qwen3-1.7b-agent-sft-lora](https://huggingface.co/berordas/umbral-qwen3-1.7b-agent-sft-lora).
+- **Entrenamiento:** Umbral es un agente ReAct de análisis de inversión en vivienda para alquilar en España (rentabilidades, impuestos, renta legal, "palancas" legales). Base `Qwen/Qwen3-1.7B` con LoRA (r=16, alpha=32, en todas las proyecciones de atención y MLP): primero una fase de GRPO y después SFT con 343 turnos de 103 trazas ReAct aprobadas por un verificador y un auditor (2 épocas, lr 1e-4), sin modo *thinking*. El modelo responde con `Thought:` y llamadas `<tool_call>` a 15 herramientas (`record_property`, `analyze_property`, `final_answer`…).
+- **Fusión:** en Google Colab con `PeftModel.from_pretrained(...).merge_and_unload()` y `push_to_hub`. El `config.json` y el tokenizador se tomaron de `Qwen/Qwen3-1.7B` (el LoRA no los modifica) para que el servidor, con `transformers` 4.5x, los lea en su formato, y se añadió la plantilla de chat del adaptador.
 
+## 2. Estructura del repositorio
 
-# Deploying Gemma 2 on GKE Autopilot with KServe and vLLM
-
-This repository demonstrates how to deploy a production-oriented generative AI inference service on Google Kubernetes Engine (GKE) Autopilot. It combines Kubernetes security practices with Knative, Istio, Cert-Manager, NVIDIA GPU provisioning, Hugging Face credentials, KServe, and an OpenAI-compatible API.
-
-The deployed model is `gemma-1.1-2b-it`, served by vLLM through KServe. The example requests one NVIDIA L4 GPU in GKE Autopilot and exposes Swagger UI and OpenAI-compatible endpoints.
-
-## Learning objectives
-
-- Deploy and configure GKE Autopilot for GPU-backed inference workloads.
-- Install the serverless and networking components required by KServe.
-- Configure TLS with Cert-Manager and HTTP routing with Istio.
-- Store and consume a Hugging Face access token through Kubernetes Secrets.
-- Request NVIDIA L4 hardware with `nodeSelector` and GPU resource limits.
-- Deploy a model with a KServe `InferenceService`.
-- Validate text-generation APIs in Swagger UI and with `curl`.
-- Remove cloud resources and stop services to control operational costs.
-
-## Architecture
-
-```text
-GitHub Actions
-      |
-      | authenticate and apply manifests
-      v
-GKE Autopilot cluster
-      |
-      +-- kserve-test namespace
-      |     +-- hf-secret                 # Hugging Face token
-      |     +-- huggingface-gemma2        # KServe InferenceService
-      |           |
-      |           +-- Knative serving revision
-      |           +-- vLLM/Hugging Face serving runtime
-      |           +-- 1 x NVIDIA L4 GPU
-      |
-      +-- Istio ingress and routing
-      +-- Cert-Manager TLS certificates
-      +-- Knative serverless lifecycle
-```
-
-The deployment flow is:
-
-1. GitHub Actions authenticates to Google Cloud.
-2. `gcloud` retrieves credentials for the target GKE cluster.
-3. Kubernetes creates or selects the `kserve-test` namespace.
-4. A Kubernetes `Secret` stores the Hugging Face token.
-5. KServe creates the `InferenceService`.
-6. Knative provisions a serverless serving revision.
-7. The pod is scheduled onto an Autopilot node with an NVIDIA L4 GPU.
-8. Istio routes external traffic to the model, while Cert-Manager manages certificates.
-9. Clients call the model through its OpenAI-compatible API or Swagger UI.
-
-## Repository layout
-
-| Path | Purpose |
+| Fichero | Contenido |
 |---|---|
-| [`k8s/InferenceService.yaml`](k8s/InferenceService.yaml) | Defines the Hugging Face model server and CPU requirements. |
-| [`k8s/InferenceServiceVLLM.yaml`](k8s/InferenceService.yaml) | Defines the Hugging Face model server and GPU requirements. |
-| [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) | Authenticates to GCP and deploys the namespace, secret, and `InferenceService` from the `main` branch. |
-| [`README.md`](README.md) | Project documentation and operational guide. |
+| `k8s/InferenceService.yaml` | Manifiesto final del modelo (CPU) |
+| `k8s/Secret.yaml` | Plantilla del Secret con un valor de ejemplo (el real lo crea el workflow) |
+| `.github/workflows/deploy.yml` | Autentica en GCP, crea el Secret `hf-secret` desde `secrets.HF_TOKEN` y aplica el manifiesto |
+| `scripts/test_umbral.py` | Prueba de inferencia del agente con métricas de latencia y tokens/s |
+| `scripts/umbral_tools.json` | Definiciones de las herramientas del agente, tal como se usaron en el entrenamiento |
 
-## Infrastructure components
+Secrets del repositorio: `GCP_SA_KEY`, `HF_TOKEN`, `GKE_CLUSTER` (`td-kserve-cluster`) y `GKE_REGION` (`us-central1`).
 
-### GKE Autopilot
+## 3. Cambios en el InferenceService
 
-GKE Autopilot manages node provisioning and operational details for the cluster. The manifest requests GPU capacity using the GKE accelerator labels and the Kubernetes GPU resource:
-
-- Accelerator: `nvidia-l4`
-- Accelerator count: `1`
-- Node label: `cloud.google.com/gke-accelerator=nvidia-l4`
-- Kubernetes resource: `nvidia.com/gpu: "1"`
-
-GPU availability and accelerator quotas vary by Google Cloud project and region. The selected cluster region must support NVIDIA L4 capacity.
-
-### KServe
-
-KServe manages the model-serving lifecycle through the `serving.kserve.io/v1beta1` `InferenceService` custom resource. The resource is named `huggingface-gemma2` and is created in the `kserve-test` namespace.
-
-### Knative
-
-Knative Serving provides Kubernetes-native serverless revisions, autoscaling, revisions, and request routing for the inference workload. KServe uses Knative to expose the model through a predictable serving endpoint.
-
-### Istio
-
-Istio provides service ingress and traffic routing for the inference endpoint. DNS, Gateway, VirtualService, and ingress configuration must match the cluster setup and desired public or internal endpoint.
-
-### Cert-Manager
-
-Cert-Manager issues and renews TLS certificates for HTTPS serving. Configure a supported issuer, such as Let's Encrypt or Google-managed infrastructure, before relying on a publicly reachable HTTPS endpoint.
-
-## The InferenceService
-
-The manifest [`k8s/InferenceService.yaml`](k8s/InferenceService.yaml) contains:
-
-- Model format: `huggingface`
-- Model: `google/gemma-1.1-2b-it`
-- KServe model name: `gemma2`
-- NVIDIA L4 node selection
-- One GPU request and limit
-- CPU request and limit: 6 cores
-- Memory request and limit: 24 GiB
-- Hugging Face token loaded from `hf-secret/hf_api_token`
-- Swagger/OpenAPI documentation enabled with `--enable_docs_url=True`
-
-Example CPU and memory values consume the configured Autopilot quota while the pod is active. GPU workloads should be monitored closely because they are substantially more expensive to run than CPU workloads.
-
-## Prerequisites
-
-You need:
-
-- A Google Cloud project with billing enabled.
-- A GKE Autopilot cluster with GPU support.
-- Quota for NVIDIA L4 GPUs in the cluster region.
-- `gcloud`, `kubectl`, and a GitHub account.
-- KServe, Knative Serving, Istio, and Cert-Manager installed in the cluster.
-- A Hugging Face account and access token for the selected model.
-- Permission to create cluster and namespaced resources.
-
-Typical tools are:
-
-```bash
-gcloud --version
-kubectl version --client
-git --version
+```yaml
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    timeout: 600
+    model:
+      modelFormat:
+        name: huggingface
+      runtimeVersion: v0.15.2
+      args:
+        - --model_name=umbral
+        - --model_id=berordas/umbral-qwen3-1.7b-agent-sft-merged
+        - --backend=huggingface
+        - --dtype=float32
+        - --max_model_len=8192
+      resources:          # requests = limits
+        cpu: "3"
+        memory: "16Gi"
+        ephemeral-storage: "8Gi"
+      readinessProbe:     # /v2/health/ready, hasta ~15 min de margen
+      livenessProbe:      # /v2/health/live, empieza a los 15 min
 ```
 
-The Hugging Face model can require accepting model terms or possessing the relevant account permissions. Verify that `google/gemma-1.1-2b-it` is accessible with the token before deployment.
+- Sin ninguna petición de `nvidia.com/gpu`.
+- `runtimeVersion: v0.15.2`: la imagen de KServe v0.14 trae `transformers` 4.43, que no reconoce la arquitectura Qwen3 (requiere 4.51 o superior).
+- `serving.knative.dev/progress-deadline: "1800s"`: margen para crear el nodo, descargar la imagen y cargar el modelo.
+- El namespace `kserve-test` usa una ComputeClass (`e2-highmem-4`, 4 vCPU y 32 GB, disco `pd-balanced` de 40 GB) para respetar las cuotas de la cuenta de prueba.
 
-## Cluster setup
+## 4. Evidencias de despliegue
 
-Create and connect to a GKE Autopilot cluster. Replace the example project, region, and cluster name.
-
-```bash
-export PROJECT_ID="<gcp-project-id>"
-export REGION="<gcp-region>"
-export CLUSTER_NAME="<gke-cluster-name>"
-
-gcloud config set project "$PROJECT_ID"
-
-gcloud container clusters create-auto "$CLUSTER_NAME" \
-  --region "$REGION"
-
-gcloud container clusters get-credentials "$CLUSTER_NAME" \
-  --region "$REGION"
+```
+$ kubectl get isvc -n kserve-test
+NAME           URL                                                      READY   LATEST   LATESTREADYREVISION
+umbral-qwen3   http://umbral-qwen3.kserve-test.35.254.231.51.sslip.io   True    100      umbral-qwen3-predictor-00002
 ```
 
-The exact GKE GPU configuration, KServe version, Knative configuration, Istio ingress setup, and Cert-Manager issuer depend on the Kubernetes platform versions and chosen architecture. Install compatible versions and confirm all required custom resource definitions and pods are healthy before deploying the model.
-
-For a basic installation check:
-
-```bash
-kubectl get nodes
-kubectl get pods -A
-kubectl get crd | grep -E 'inferenceservice|knative|istio|cert-manager'
+```
+$ kubectl logs ... -c kserve-container
+kserve INFO [__main__.py:load_model():262] Loading generative model for task 'text_generation' in torch.float32
+kserve INFO [server.py:start():161] Starting uvicorn with 1 workers
+uvicorn.error INFO:     Uvicorn running on http://0.0.0.0:8080
+uvicorn.access INFO:    "GET /v2/health/ready HTTP/1.1" 200 OK
 ```
 
-## GitHub Actions deployment
+El modelo cargó en 40 s y el pod de la primera revisión estuvo 10 horas en `2/2 Running` sin ningún reinicio.
 
-Every push to `main` runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). The workflow:
-
-1. Checks out the repository.
-2. Authenticates with a Google Cloud service account key.
-3. Installs `gke-gcloud-auth-plugin`.
-4. Retrieves cluster credentials.
-5. Creates the `kserve-test` namespace.
-6. Creates the `hf-secret` Kubernetes Secret.
-7. Applies the `InferenceService`.
-
-Configure these GitHub Actions repository secrets:
-
-| Secret | Description |
-|---|---|
-| `GCP_SA_KEY` | JSON credentials for a Google Cloud service account with permission to access the GKE cluster. |
-| `GKE_CLUSTER` | GKE cluster name. |
-| `GKE_REGION` | GKE cluster region. |
-| `HF_TOKEN` | Hugging Face access token used to download the model. |
-
-For stronger security, prefer Workload Identity Federation or another short-lived credential mechanism instead of storing a long-lived JSON key. The deployed Kubernetes token should be handled as sensitive configuration and not committed to Git.
-
-## Manual deployment
-
-The workflow can also be executed manually:
-
-```bash
-kubectl create namespace kserve-test
-
-kubectl -n kserve-test create secret generic hf-secret \
-  --from-literal=hf_api_token='<hugging-face-token>'
-
-kubectl apply -f k8s/InferenceService.yaml
+```
+$ kubectl top pod -n kserve-test
+NAME                                                       CPU(cores)   MEMORY(bytes)
+umbral-qwen3-predictor-00001-deployment-5c9f4d4586-csxwk   4m           7321Mi     # en reposo
+umbral-qwen3-predictor-00001-deployment-5c9f4d4586-csxwk   1998m        7378Mi     # generando
+umbral-qwen3-predictor-00002-deployment-66bc9b77f4-5vf4p   5m           10076Mi    # en reposo, tras un prompt de ~5.000 tokens
 ```
 
-Inspect deployment state:
+El consumo se siguió también con un dashboard de Cloud Monitoring (`kubernetes.io/container/cpu/core_usage_time` y `memory/used_bytes`, filtrados por `namespace_name=kserve-test` y `container_name=kserve-container`).
+
+## 5. Evidencia de inferencia
+
+### Endpoint OpenAI
 
 ```bash
-kubectl -n kserve-test get inferenceservice
-kubectl -n kserve-test get pods
-kubectl -n kserve-test describe pod -l serving.kserve.io/inferenceservice=huggingface-gemma2
-kubectl -n kserve-test get inferenceservice huggingface-gemma2 \
-  -o yaml
+export INGRESS_HOST=$(kubectl -n istio-system get service istio-ingressgateway -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+export SERVICE_HOSTNAME=$(kubectl get isvc umbral-qwen3 -n kserve-test -o jsonpath='{.status.url}' | cut -d "/" -f 3)
+curl -s -H "Host: ${SERVICE_HOSTNAME}" http://${INGRESS_HOST}/openai/v1/models | jq     # -> "id": "umbral"
 ```
 
-Watch pod startup because model download and GPU initialization can take several minutes:
+### Comportamiento del agente (`python3 scripts/test_umbral.py`)
 
-```bash
-kubectl -n kserve-test get pods -w
+El script envía a `/openai/v1/completions` el prompt con el mismo formato que en el entrenamiento (prompt de sistema del agente, expediente, herramientas en el formato nativo de Qwen3 y bloque `<think>` vacío) con un piso que no estaba en los datos:
+
+> Piso de segunda mano en Valencia por 180.000 €, al contado. Lo alquilaría por 850 € al mes; IBI 300 € al año, comunidad 60 € al mes y seguro 150 € al año. ¿Qué rentabilidad neta saco?
+
+Respuesta del modelo:
+
+```
+Thought: The user provided information about a property in Valencia: price is 180,000 €, monthly rent is 850 €,
+IBI is 300 €, community monthly fee is 60 €, and insurance is 150 €. I need to analyze the property to calculate
+the net yield. I will call the analyze_property function with the property_id P1.
+
+<tool_call>
+{"name": "analyze_property", "arguments": {"property_id": "P1"}}
+</tool_call>
 ```
 
-## GPU validation
+| Tokens de prompt | Tokens generados | Latencia | Velocidad | finish_reason |
+|---|---|---|---|---|
+| 2.883 | 108 | 164,2 s | 0,66 tokens/s | `stop` |
 
-Check that the pod received an NVIDIA L4 GPU and that the NVIDIA device plugin is visible:
+El modelo sigue exactamente el comportamiento aprendido: un `Thought:` con los datos del usuario, ningún cálculo propio y la delegación de la cifra en la herramienta `analyze_property`, con el id del piso que ya está en el expediente. Termina por sí mismo (`stop`) al cerrar la llamada.
 
-```bash
-kubectl -n kserve-test get pod \
-  -l serving.kserve.io/inferenceservice=huggingface-gemma2 \
-  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
+Como contraste, la misma pregunta enviada a `/openai/v1/chat/completions` sin prompt de sistema ni herramientas activa el modo *thinking* por defecto de Qwen3: el modelo razona en inglés y agota los 256 tokens sin responder (45 + 256 tokens en ~99 s, unos 2,5 tokens/s).
 
-kubectl -n kserve-test describe pod \
-  -l serving.kserve.io/inferenceservice=huggingface-gemma2 |
-  grep -E 'nvidia-l4|nvidia.com/gpu|Accelerator'
-```
+## 6. Análisis técnico
 
-For a pod named from the command above:
-
-```bash
-export POD="<pod-name>"
-kubectl -n kserve-test exec "$POD" -- nvidia-smi
-```
-
-## Endpoint validation
-
-Retrieve the service URL advertised by KServe:
-
-```bash
-export INFERENCE_URL="$(
-  kubectl -n kserve-test get inferenceservice huggingface-gemma2 \
-    -o jsonpath='{.status.url}'
-)"
-
-echo "$INFERENCE_URL"
-```
-
-The runtime enables Swagger/OpenAPI documentation. Open the following in a browser after DNS and TLS ingress are configured:
-
-- Swagger UI: `"$INFERENCE_URL/docs"`
-- OpenAPI schema: `"$INFERENCE_URL/openapi.json"`
-
-In Swagger UI, expand the chat-completion or text-generation operation and select **Try it out**. Include a short prompt to validate inference.
-
-### OpenAI-compatible chat request
-
-The Hugging Face/vLLM KServe runtime exposes an OpenAI-style chat endpoint. Depending on the runtime version and ingress path, the standard local endpoint is usually:
-
-```bash
-curl -sS "$INFERENCE_URL/v1/chat/completions" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gemma2",
-    "messages": [
-      {"role": "system", "content": "You are a concise assistant."},
-      {"role": "user", "content": "Explain Kubernetes in one sentence."}
-    ],
-    "temperature": 0.2,
-    "max_tokens": 128
-  }'
-```
-
-List models:
-
-```bash
-curl -sS "$INFERENCE_URL/v1/models"
-```
-
-If the service is published under a KServe or Istio hostname rather than directly at the root path, add the hostname and API path defined by the ingress configuration. Use the runtime's `/openapi.json` or `/docs` response to confirm the exact routes for the installed serving runtime.
-
-## Credential security
-
-- Never add `HF_TOKEN`, `GCP_SA_KEY`, or `hf_api_token` to source control.
-- Use Kubernetes Secrets for workload credentials.
-- Restrict GitHub Actions and Google Cloud IAM permissions to the resources required for deployment.
-- Use separate credentials and projects for development and production.
-- Rotate Hugging Face and Google Cloud credentials periodically.
-- Consider the Kubernetes Secrets data-plane encryption and Google Secret Manager integrations available in the target cluster.
-- Review pod and namespace RBAC so only authorized identities can read `hf-secret`.
-
-The repository does not contain a static credential. The workflow obtains `HF_TOKEN` only from GitHub Actions Secrets and injects it into a Kubernetes Secret.
-
-## Troubleshooting
-
-### Model or pod not starting
-
-```bash
-kubectl -n kserve-test get events --sort-by=.lastTimestamp
-kubectl -n kserve-test logs -l serving.kserve.io/inferenceservice=huggingface-gemma2
-kubectl -n kserve-test describe inferenceservice huggingface-gemma2
-```
-
-Common causes include insufficient GPU quota, unavailable L4 capacity in the region, Hugging Face access restrictions, an invalid token, or insufficient CPU/memory resources.
-
-### Secret not found
-
-```bash
-kubectl -n kserve-test get secret hf-secret
-kubectl -n kserve-test describe secret hf-secret
-```
-
-Never print a Secret's decoded value into CI logs or terminal output unless absolutely necessary.
-
-### Endpoint returns 404 or is unreachable
-
-Verify the KServe status URL, DNS record, Istio ingress, TLS issuer, and Cert-Manager certificates:
-
-```bash
-kubectl -n kserve-test get inferenceservice huggingface-gemma2
-kubectl get gateway -A
-kubectl get certificates -A
-kubectl get pods -n istio-system
-kubectl get pods -n cert-manager
-```
-
-### Hugging Face authentication failure
-
-Confirm that the token has access to Gemma 2, that the model terms are accepted, and that the Secret key name is exactly `hf_api_token`.
-
-## Cost management and cleanup
-
-GPU inference nodes and cloud load-balancing resources can incur significant costs. Stop or remove the workload as soon as it is no longer needed.
-
-Delete the model and credentials:
-
-```bash
-kubectl -n kserve-test delete inferenceservice huggingface-gemma2
-kubectl -n kserve-test delete secret hf-secret
-kubectl delete namespace kserve-test
-```
-
-Delete optional infrastructure components individually when they are no longer needed:
-
-```bash
-# Helm-based installations vary; use the original release and namespace names.
-helm uninstall knative-serving -n knative-serving
-helm uninstall kserve -n kserve
-helm uninstall cert-manager -n cert-manager
-```
-
-Delete the entire GKE cluster when it is not required:
-
-```bash
-gcloud container clusters delete "$CLUSTER_NAME" \
-  --region "$REGION"
-```
-
-Before cleanup, verify that no external IPs, load balancers, persistent disks, or GPU nodes remain in the project:
-
-```bash
-gcloud compute forwarding-rules list
-gcloud compute addresses list
-gcloud compute disks list
-gcloud container clusters list
-```
-
-Despliegue de la práctica: Bernardo Ordás, Enrique Rodríguez y Javier Viseras.
+- **`--dtype=float32`:** en CPU, `float16` falla en PyTorch (`addmm_impl_cpu_` sin soporte para `Half`). En `float32`, 1,7B parámetros ocupan unos 6,8 GB, coherente con los 7,3 GiB del pod en reposo.
+- **`--max_model_len=8192`:** los ejemplos de entrenamiento tenían 6.754 tokens de media, y el prompt con las 15 herramientas supera los 5.000, así que 2048 o 4096 se quedan cortos. La caché KV crece de forma lineal; la memoria sí sube al procesar prompts largos (de 7,3 a 10 GiB tras un prompt de ~5.000 tokens).
+- **CPU 3 y 16 Gi (requests = limits):** el nodo `e2-highmem-4` no ofrece sus 4 vCPU completas (sistema, daemonsets y `queue-proxy`). Con 16 Gi hay margen sobre los ~10 GiB de pico observados, sin `OOMKilled`.
+- **Probes y timeouts:** la *readiness* comprueba `/v2/health/ready` cada 10 s y la *liveness* empieza a los 15 min, para no matar el pod mientras carga; `timeout: 600` evita que Knative corte a los 300 s las peticiones con prompts largos.
+- **Latencia en CPU:** la generación es de unos 2,5 tokens/s, limitada por leer los 6,8 GB de pesos en cada token (la CPU se queda en ~2 de los 3 núcleos). En el agente domina el prompt: unos 120 s para procesar 2.883 tokens (~24 tokens/s) frente a ~45 s para generar 108. Con las 15 herramientas (más de 5.000 tokens), una sola llamada superó los 10 minutos.
+- **Conclusión:** el despliegue en CPU es estable y válido para demostrar el modelo, pero un agente ReAct (hasta 8 llamadas, cada una con miles de tokens de contexto) no es usable en CPU; necesitaría GPU con vLLM o, en CPU, cuantización (`int8`/`bfloat16` en CPUs con AMX) y prompts más cortos.
