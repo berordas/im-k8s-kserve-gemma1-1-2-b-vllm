@@ -10,6 +10,7 @@ spec:
   predictor:
     minReplicas: 1
     maxReplicas: 1
+    timeout: 600
     model:
       modelFormat:
         name: huggingface
@@ -20,7 +21,7 @@ spec:
         - --model_id=berordas/umbral-qwen3-1.7b-agent-sft-merged
         - --backend=huggingface
         - --dtype=float32
-        - --max_model_len=4096
+        - --max_model_len=8192
       env:
         - name: HF_HOME
           value: /tmp/hf_cache
