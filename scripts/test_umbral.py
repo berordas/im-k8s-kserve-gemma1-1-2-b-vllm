@@ -13,7 +13,11 @@ from pathlib import Path
 
 HOST = os.environ["INGRESS_HOST"]
 SERVICE = os.environ["SERVICE_HOSTNAME"]
-MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "200"))
+MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "150"))
+# Herramientas incluidas en el prompt. Con las 15 el prompt pasa de 5.000 tokens y en CPU
+# supera los 10 minutos; por defecto se usan las 6 del flujo de "rentabilidad neta".
+# TOOLS=all usa las 15, como en el entrenamiento.
+TOOLS = os.environ.get("TOOLS", "record_property,record_investor,analyze_property,find_levers,what_if,final_answer")
 
 SYSTEM = """You are Umbral, a sharp analyst of buy-to-let housing investment in Spain.
 You know the legal tricks ("palancas") that change what an investment returns, and you prove
@@ -52,6 +56,9 @@ USER = ("Piso de segunda mano en Valencia por 180.000 €, al contado. Lo alquil
         "[1 piso cargado en el expediente: P1 (community_monthly, ibi, insurance, monthly_rent, municipality, price)]")
 
 tools = json.loads((Path(__file__).parent / "umbral_tools.json").read_text(encoding="utf-8"))
+if TOOLS != "all":
+    wanted = TOOLS.split(",")
+    tools = [t for t in tools if t["function"]["name"] in wanted]
 tools_block = "\n".join(json.dumps(t, ensure_ascii=False) for t in tools)
 
 # Plantilla de chat de Qwen3 con herramientas y enable_thinking=False, renderizada a mano
@@ -72,9 +79,9 @@ body = json.dumps({"model": "umbral", "prompt": prompt, "max_tokens": MAX_TOKENS
 req = urllib.request.Request(f"http://{HOST}/openai/v1/completions", data=body,
                              headers={"Host": SERVICE, "Content-Type": "application/json"})
 
-print(f"Pregunta: {USER.splitlines()[0]}\nEnviando prompt de {len(prompt)} caracteres...\n")
+print(f"Pregunta: {USER.splitlines()[0]}\nHerramientas en el prompt: {len(tools)}\nEnviando prompt de {len(prompt)} caracteres...\n")
 t0 = time.time()
-with urllib.request.urlopen(req, timeout=600) as r:
+with urllib.request.urlopen(req, timeout=900) as r:
     out = json.load(r)
 dt = time.time() - t0
 
