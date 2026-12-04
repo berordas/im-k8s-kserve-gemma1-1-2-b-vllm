@@ -6,6 +6,8 @@ automatizado con GitHub Actions.
 
 **Equipo:** Bernardo Ordás Cernadas, Javier Viseras Comín, Victoria Guillén de la Torre y Gloria Vidal-Quadras Fuertes
 
+**Memoria completa:** [docs/Memoria_Proyecto_Final_LLM_GKE_CPU.pdf](docs/Memoria_Proyecto_Final_LLM_GKE_CPU.pdf)
+
 ## 1. Modelo
 
 - **Modelo desplegado:** [berordas/umbral-qwen3-1.7b-agent-sft-merged](https://huggingface.co/berordas/umbral-qwen3-1.7b-agent-sft-merged) (pesos fusionados + tokenizador, 3,46 GB en `bfloat16`).
@@ -22,6 +24,7 @@ automatizado con GitHub Actions.
 | `.github/workflows/deploy.yml` | Autentica en GCP, crea el Secret `hf-secret` desde `secrets.HF_TOKEN` y aplica el manifiesto |
 | `scripts/test_umbral.py` | Prueba de inferencia del agente con métricas de latencia y tokens/s |
 | `scripts/umbral_tools.json` | Definiciones de las herramientas del agente, tal como se usaron en el entrenamiento |
+| `docs/Memoria_Proyecto_Final_LLM_GKE_CPU.pdf` | Memoria completa del proyecto |
 
 Secrets del repositorio: `GCP_SA_KEY`, `HF_TOKEN`, `GKE_CLUSTER` (`td-kserve-cluster`) y `GKE_REGION` (`us-central1`).
 
